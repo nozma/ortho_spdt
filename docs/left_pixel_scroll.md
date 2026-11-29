@@ -1,13 +1,35 @@
 # 左ボールの直接ピクセルスクロール（通常HIDとHammerspoon）
 
+## 別のMacで使い始める
+
+現行ファームウェアを書き込み済みのキーボードを使う場合は、そのまま右側のUSBを新しいMacに接続します。Macを替えるたびにファームウェアを書き直す必要はありません。
+
+1. Hammerspoonをダウンロードして「アプリケーション」に移し、起動します。「システム設定」→「プライバシーとセキュリティ」→「アクセシビリティ」でHammerspoonを許可します。[Hammerspoon公式の導入手順](https://www.hammerspoon.org/go/)
+2. 新しいMacのターミナルで現行ブランチを取得し、左スクロールの設定ファイルをコピーします。すでにこのブランチを取得済みなら、リポジトリのルートで最後の2行を実行します。
+
+   ```sh
+   git clone --branch codex/left-pixel-scroll https://github.com/nozma/ortho_spdt.git
+   cd ortho_spdt
+   mkdir -p ~/.hammerspoon
+   cp scripts/hammerspoon/left_pixel_scroll.lua ~/.hammerspoon/
+   ```
+
+3. Hammerspoonのメニューから **Open Config** を選び、`~/.hammerspoon/init.lua` に次の1行を追記して保存します。初めて設定する場合は、この1行だけで使えます。
+
+   ```lua
+   require("left_pixel_scroll").start()
+   ```
+
+4. 同じメニューの **Reload Config** を選びます。Safariなどで長いページを開き、左ボールをゆっくり回すと細かくスクロールし、速く弾くと慣性で流れることを確認します。USBポートは自動検出され、スクロール方向はMacの「ナチュラルなスクロール」設定に従います。
+
+## ファームウェアとスクロールの仕組み
+
 `WHEEL_PROBE=serial bash scripts/local_build_vial.sh` で左右の
 `*_wheel_serial.uf2` を生成する。右ボール・キーボードとVialは通常HIDのまま。
 USB CDCの独立したポートで、左の回転・感度を適用した移動量をホイール整数化前に渡す。
 通常のホイール経路は受信側のポーリングが250 ms途絶えると復帰する。
 この経路では縦横の移動量を従来の1/4にしてから端数を蓄積する。
 
-Mac側は `scripts/hammerspoon/left_pixel_scroll.lua` をHammerspoonの設定フォルダーに
-配置し、起動時に `require("left_pixel_scroll").start()` を呼ぶ。
 キーボードのUSBツリーに属するシリアルポートを選択し、約8 msごとに移動量を受信する。
 単位は1/256ホイールカウントで、Mac側は64単位を1 pxに変換して端数を持ち越す。
 
