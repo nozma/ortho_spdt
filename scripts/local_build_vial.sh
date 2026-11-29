@@ -14,6 +14,12 @@ VIAL_QMK_REF="0f70080d790c0c802729e2c9fbbe67596ba37aac"
 DEFAULT_CACHE_BASE="${XDG_CACHE_HOME:-$HOME/.cache}/ortho_spdt64"
 VIAL_QMK_DIR="${VIAL_QMK_DIR:-$DEFAULT_CACHE_BASE/vial-qmk}"
 
+WHEEL_PROBE="${WHEEL_PROBE:-no}"
+case "$WHEEL_PROBE" in
+  no|serial) ;;
+  *) echo "[!] WHEEL_PROBE は no または serial を指定してください。" >&2; exit 1 ;;
+esac
+
 if ! command -v git >/dev/null 2>&1; then
   echo "[!] git が見つかりません。" >&2
   exit 1
@@ -83,8 +89,11 @@ mkdir -p "$ARTIFACT_DIR"
 echo "[i] ビルドを開始します (出力先: $ARTIFACT_DIR)"
 while IFS=$'\t' read -r keyboard keymap target name flags; do
   echo "[i] make $keyboard:$keymap:$target BUILD_DIR=$ARTIFACT_DIR $flags"
-  make BUILD_DIR="$ARTIFACT_DIR" $keyboard:$keymap:$target $flags
+  make WHEEL_PROBE="$WHEEL_PROBE" BUILD_DIR="$ARTIFACT_DIR" $keyboard:$keymap:$target $flags
   src="$ARTIFACT_DIR/${keyboard}_${keymap}.${target}"
+  if [[ "$WHEEL_PROBE" == serial ]]; then
+    name="${name}_wheel_serial"
+  fi
   dst="$ARTIFACT_DIR/${name}.${target}"
   if [[ -f "$src" ]]; then
     mv "$src" "$dst"

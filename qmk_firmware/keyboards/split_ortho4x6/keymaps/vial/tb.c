@@ -1,6 +1,9 @@
 // keyboards/split_ortho4x6/keymaps/vial/tb.c
 
 #include "tb.h"
+#ifdef LEFT_PIXEL_SCROLL
+#    include "left_pixel_scroll.h"
+#endif
 #include "quantum.h"
 #include "pointing_device.h"
 #include "split_util.h"
@@ -352,6 +355,14 @@ static void tb_apply_transform_side(report_mouse_t* mr, bool is_left) {
 
         // 左右のCPI倍率を適用してからスクロール軸とカーブを計算する
         float sx_s = smx * cpi_scale, sy_s = smy * cpi_scale;
+#ifdef LEFT_PIXEL_SCROLL
+        bool pixel_scroll = left_pixel_scroll_active();
+        if (pixel_scroll) {
+            // No IIR tail: a stopped sensor contributes exactly zero.
+            sx_s = rx * cpi_scale;
+            sy_s = ry * cpi_scale;
+        }
+#endif
         if (!g_scrl_diag_any) {
             if (fabsf(sx_s) > fabsf(sy_s)) {
                 sy_s = 0.0f;
@@ -364,6 +375,20 @@ static void tb_apply_transform_side(report_mouse_t* mr, bool is_left) {
         float sx_nl = (sx_s == 0.0f) ? 0.0f : copysignf(sc_gain * powf(fabsf(sx_s), sc_gamma), sx_s);
         float sy_nl = (sy_s == 0.0f) ? 0.0f : copysignf(sc_gain * powf(fabsf(sy_s), sc_gamma), sy_s);
 
+#ifdef LEFT_PIXEL_SCROLL
+        if (pixel_scroll) {
+            float direction = (g_scrl_inv ? 1.0f : -1.0f) / (1 << k_scr_divs[g_scrl_div]);
+            left_pixel_scroll_add(sx_nl * direction, -sy_nl * direction);
+            mr->x = mr->y = 0;
+            h_acm_l = v_acm_l = prev_x_l = prev_y_l = 0;
+            return;
+        }
+#endif
+#ifdef LEFT_PIXEL_SCROLL
+        // The ordinary wheel fallback accumulates one tick per four former ticks.
+        sx_nl *= 0.25f;
+        sy_nl *= 0.25f;
+#endif
         float* ph = is_left ? &h_acm_l : &h_acm_r;
         float* pv = is_left ? &v_acm_l : &v_acm_r;
         if (g_scrl_inv) { *ph += sx_nl; *pv -= sy_nl; }
