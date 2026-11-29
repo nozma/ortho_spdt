@@ -5,10 +5,10 @@
 現行ファームウェアを書き込み済みのキーボードを使う場合は、そのまま右側のUSBを新しいMacに接続します。Macを替えるたびにファームウェアを書き直す必要はありません。
 
 1. Hammerspoonをダウンロードして「アプリケーション」に移し、起動します。「システム設定」→「プライバシーとセキュリティ」→「アクセシビリティ」でHammerspoonを許可します。[Hammerspoon公式の導入手順](https://www.hammerspoon.org/go/)
-2. 新しいMacのターミナルで現行ブランチを取得し、左スクロールの設定ファイルをコピーします。すでにこのブランチを取得済みなら、リポジトリのルートで最後の2行を実行します。
+2. 新しいMacのターミナルでリポジトリを取得し、左スクロールの設定ファイルをコピーします。すでにこの設定ファイルを含むリポジトリを取得済みなら、リポジトリのルートで最後の2行を実行します。
 
    ```sh
-   git clone --branch codex/left-pixel-scroll https://github.com/nozma/ortho_spdt.git
+   git clone https://github.com/nozma/ortho_spdt.git
    cd ortho_spdt
    mkdir -p ~/.hammerspoon
    cp scripts/hammerspoon/left_pixel_scroll.lua ~/.hammerspoon/
