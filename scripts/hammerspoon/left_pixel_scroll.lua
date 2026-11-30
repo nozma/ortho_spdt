@@ -11,17 +11,23 @@ local sign = 1
 local flickSpeed, minimumFastTime, releaseDelay = 500, 0.024, 0.012
 -- Fitted to the normalized momentum distance of the reference trackpad.
 local earlyDecay, lateDecay, transitionTime = 0.34, 0.20, 0.20
-local coastAge, maxCarrySpeed = 0, 1800
+local coastAge, maxCarrySpeed = 0, 5500
 local carryX, carryY, carryStart = 0, 0, nil
+local repeatDistance, bridgeSpeed, inheritedFraction = 0, 0, 1
+local reverseDistance, sidewaysDistance = 0, 0
+local carryProbe, retouchStart
 local handoff
 local quietFrames = 0
 local recent = {}
+local strokeGap, frameTimeout = 0.032, 0.050
 local previousFrame, lastMotion, fastSince
 local velocityX, velocityY, launchX, launchY = 0, 0, 0, 0
 local coasting, coastX, coastY = false, 0, 0
 
 local function resetMotion()
-    handoff = nil
+    repeatDistance, bridgeSpeed, inheritedFraction = 0, 0, 1
+    reverseDistance, sidewaysDistance = 0, 0
+    carryProbe, retouchStart, handoff = nil, nil, nil
     quietFrames = 0
     recent = {}
     carryX, carryY, carryStart = 0, 0, nil
@@ -86,7 +92,10 @@ local function beginHandoff(now, dx, dy, dt)
     local window = 0.020
     local ax, ay = meanVelocity(now - 2 * window, now - window)
     local peak = math.sqrt(ax * ax + ay * ay)
-    if peak < 8000 then return end
+    -- A confirmed repeat flick can enter the same deceleration curve at a lower peak.
+    local alignedRepeat = carryStart and not carryProbe and
+        ax * carryX + ay * carryY >= 0.8 * peak * math.sqrt(carryX * carryX + carryY * carryY)
+    if peak < (alignedRepeat and 4500 or 8000) then return end
     local ux, uy = ax / peak, ay / peak
     local bx, by = meanVelocity(now - window, now)
     local measured = bx * ux + by * uy
@@ -102,9 +111,8 @@ local function beginHandoff(now, dx, dy, dt)
             start = now, lastInput = now}
 end
 
-local function momentum(now, dx, dy)
-    local dt = previousFrame and now - previousFrame or 0
-    if dt <= 0 or dt > 0.05 then
+local function momentum(now, dx, dy, dt)
+    if dt <= 0 or dt > frameTimeout then
         resetMotion()
         previousFrame = now
         return 0, 0
@@ -115,34 +123,60 @@ local function momentum(now, dx, dy)
         local along = (dx * handoff.ux + dy * handoff.uy) / dt
         local rawSpeed = math.sqrt(dx * dx + dy * dy) / dt
         local gap = now - handoff.lastInput
-        if gap >= 0.024 or now - handoff.start >= 0.160 or along < 0 or
+        -- After the crossfade, tolerate one tiny backstep in the physical tail.
+        local elapsed = now - handoff.start
+        local smallBackstep = along < 0 and elapsed >= 0.040 and
+                              dx * dx + dy * dy <= 4 and not handoff.usedBackstep
+        if gap >= 0.024 or elapsed >= 0.160 or (along < 0 and not smallBackstep) or
            (rawSpeed > 800 and
             (along < 0.7 * rawSpeed or
              along > handoff.floor * 1.8 + 1200)) then
             handoff = nil
         else
             handoff.lastInput = now
-            handoff.floor = math.min(handoff.floor, along)
+            if smallBackstep then
+                handoff.usedBackstep = true
+            else
+                handoff.floor = math.min(handoff.floor, along)
+            end
         end
     end
-    if moving and not handoff and (coasting or (lastMotion and now - lastMotion >= 0.032)) then
-        local oldX, oldY = launchX, launchY
+    if moving and not handoff and (coasting or (lastMotion and now - lastMotion >= strokeGap)) then
+        local oldX, oldY = launchX, launchY * inheritedFraction
         local carryDecay = coastAge < transitionTime and earlyDecay or lateDecay
-        local inherit = coasting and dx * oldX + dy * oldY > 0
+        local inherit = coasting
         resetMotion()
         previousFrame = now
         if inherit then
-            local fraction = 0.5 * math.exp(-dt / carryDecay)
+            local fraction = math.exp(-dt / carryDecay)
             carryX, carryY, carryStart = oldX * fraction, oldY * fraction, now
+            retouchStart = now - dt
+            carryProbe = {x = 0, y = 0, start = now - dt}
         end
     end
 
-    if moving and carryStart and dx * carryX + dy * carryY <= 0 then
+    -- Decide from the first few reports together; a new flick can start sideways.
+    if carryProbe then
+        carryProbe.x, carryProbe.y = carryProbe.x + dx, carryProbe.y + dy
+        local elapsed = now - carryProbe.start
+        if elapsed >= 0.024 then
+            local x, y = carryProbe.x, carryProbe.y
+            local distance = math.sqrt(x * x + y * y)
+            local residual = math.sqrt(carryX * carryX + carryY * carryY)
+            if distance >= flickSpeed * elapsed then
+                if x * carryX + y * carryY < 0.5 * distance * residual then carryStart = nil end
+                carryProbe = nil
+            elseif elapsed >= 0.048 then
+                carryStart, carryProbe = nil, nil
+            end
+        end
+    elseif carryStart and dx * dx + dy * dy > 4 and dx * carryX + dy * carryY <= 0 then
         carryStart = nil
     end
     if moving and dx * velocityX + dy * velocityY < 0 then
         recent = {}
         velocityX, velocityY, fastSince = 0, 0, nil
+        launchX, launchY = 0, 0
     end
     local weight = 1 - math.exp(-dt / 0.026)
     velocityX = velocityX + weight * (dx / dt - velocityX)
@@ -162,11 +196,11 @@ local function momentum(now, dx, dy)
                 local releaseSpeed = math.sqrt(vx * vx + vy * vy)
                 if releaseSpeed == 0 then launchX, launchY = 0, 0; return 0, 0 end
                 local bonus = 0
-                if carryStart then
+                if carryStart and not carryProbe then
                     -- Project the residual onto the new stroke; keep diagonals straight.
                     local along = (carryX * vx + carryY * vy) / releaseSpeed
                     if along >= 0.8 * math.sqrt(carryX * carryX + carryY * carryY) then
-                        bonus = along * math.exp(-(now - carryStart) / lateDecay)
+                        bonus = along * math.exp(-(now - carryStart) / earlyDecay)
                     end
                 end
                 -- A fast direct stroke must not drop to the carry limit on release.
@@ -176,7 +210,7 @@ local function momentum(now, dx, dy)
                 launchX, launchY = vx * scale, vy * scale
             end
         else
-            if carryStart and (fastSince or now - carryStart > 0.05) then carryStart = nil end
+            if carryStart and not carryProbe and (fastSince or now - carryStart > 0.05) then carryStart = nil end
             fastSince, launchX, launchY = nil, 0, 0
         end
         if fastSince and now - fastSince >= minimumFastTime then
@@ -203,9 +237,16 @@ local function momentum(now, dx, dy)
         if not lastMotion then return 0, 0 end
         quietFrames = math.min(2, quietFrames + 1)
         if quietFrames < 2 or now - lastMotion < releaseDelay then return 0, 0 end
-        if launchX == 0 and launchY == 0 then return 0, 0 end
         local boost = releaseBoost(now, dt)
         launchX, launchY = launchX * boost, launchY * boost
+        -- Continue the speed actually shown during a confirmed downward retouch.
+        -- Exclude synthetic gain from what the next stroke can inherit again.
+        if retouchStart and repeatDistance >= 8 and bridgeSpeed > math.abs(launchY)
+           and sign * launchY >= 0 then
+            inheritedFraction = math.min(1, math.max(math.abs(carryY), math.abs(launchY)) / bridgeSpeed)
+            launchY = sign * bridgeSpeed
+        end
+        if launchX == 0 and launchY == 0 then return 0, 0 end
         coasting = true
     end
     local earlyDt = math.min(dt, math.max(0, transitionTime - coastAge))
@@ -228,8 +269,58 @@ local function momentum(now, dx, dy)
     return px, py, replacesDirect
 end
 
+-- Fill the brief dip when a new direct stroke interrupts momentum.
+-- The sensor estimate stays independent of the temporary vertical speed floor.
+local function retouchDelta(now, dt, dx, dy)
+    if not retouchStart then return 0, 0 end
+    local elapsed = now - retouchStart
+    local speed = math.sqrt(carryX * carryX + carryY * carryY)
+    -- Downward repeat strokes often start with a sideways tick and a few empty reports.
+    -- Bridge only the vertical component, including those gaps, until direct input catches up.
+    local downSpeed = sign * carryY
+    if downSpeed >= 100 and (downSpeed >= flickSpeed or elapsed <= 0.024)
+       and not coasting and elapsed < 0.096 then
+        local forward = sign * dy
+        repeatDistance = repeatDistance + forward
+        local verticalOpening = elapsed <= 0.024 and math.abs(dx) <= 12 and forward >= -2
+        if math.abs(dx) > 4 * math.abs(dy) then
+            if dx * sidewaysDistance < 0 then sidewaysDistance = 0 end
+            sidewaysDistance = sidewaysDistance + dx
+        elseif dy ~= 0 then
+            sidewaysDistance = 0
+        end
+        -- One small backstep is common when flicking. Several small opposite reports
+        -- are a real reversal even when no individual report exceeds two pixels.
+        reverseDistance = math.max(0, reverseDistance - forward)
+        if reverseDistance > 2 or math.abs(sidewaysDistance) > 12 then
+            retouchStart = nil
+            return 0, 0
+        end
+        local fade = math.min(1, (0.096 - elapsed) / 0.048)
+        local floor = math.min(1.60 * math.abs(carryY), 10000) * dt * fade
+        local extra = math.floor(math.max(0, floor - forward) + 0.5)
+        bridgeSpeed = extra > 0 and (forward + extra) / dt or 0
+        -- Keep a small sideways opening from locking the receiving app to horizontal.
+        return 0, sign * extra, verticalOpening and floor >= 1
+    end
+    if not carryStart or coasting or elapsed >= 0.064 or speed < flickSpeed then
+        retouchStart = nil
+        return 0, 0
+    end
+    local ux, uy = carryX / speed, carryY / speed
+    local along = dx * ux + dy * uy
+    if dx * dx + dy * dy > 4 and along < 0.4 * math.sqrt(dx * dx + dy * dy) then
+        retouchStart = nil
+        return 0, 0
+    end
+    if dx == 0 and dy == 0 then return 0, 0 end
+    local fade = math.min(1, (0.064 - elapsed) / 0.040)
+    local missing = math.max(0, math.min(speed, 6000) * dt * fade - along)
+    return math.modf(ux * missing), math.modf(uy * missing), false
+end
+
 -- Quartz uses 1/2/4 for direct begin/change/end and 1/2/3 for momentum.
-local gesture
+local gesture, horizontalStart
 local function postScroll(dx, dy, phase, momentumPhase)
     local event = hs.eventtap.event.newScrollEvent({dx, dy}, hs.eventtap.checkKeyboardModifiers(), "pixel")
     local fields = hs.eventtap.event.properties
@@ -241,13 +332,36 @@ end
 local function finishGesture()
     if gesture == "direct" then postScroll(0, 0, 4, 0) end
     if gesture == "momentum" then postScroll(0, 0, 0, 3) end
-    gesture = nil
+    gesture, horizontalStart = nil, nil
+end
+
+-- A horizontal opening can lock the receiver to that axis. Reopen direct
+-- scrolling once if subsequent movement consistently favors vertical travel.
+local function turnsVertical(dx, dy)
+    local now = hs.timer.absoluteTime() / 1e9
+    while horizontalStart[1] and horizontalStart[1].time < now - 0.032 do
+        table.remove(horizontalStart, 1)
+    end
+    horizontalStart[#horizontalStart + 1] = {time = now, x = dx, y = dy}
+    if now - horizontalStart[1].time < 0.018 or math.abs(dy) <= math.abs(dx) then return false end
+    local x, y = 0, 0
+    for _, sample in ipairs(horizontalStart) do
+        x, y = x + sample.x, y + sample.y
+    end
+    return math.abs(y) >= math.max(4, 1.6 * math.abs(x))
 end
 
 local function sendScroll(dx, dy, inertial)
     local mode = inertial and "momentum" or "direct"
     local starting = mode ~= gesture
-    if starting then finishGesture() end
+    if starting then
+        finishGesture()
+        if not inertial and math.abs(dx) > math.abs(dy) then horizontalStart = {} end
+    end
+    if horizontalStart and turnsVertical(dx, dy) then
+        finishGesture()
+        starting = true
+    end
     gesture = mode
     if inertial then
         postScroll(dx, dy, 0, starting and 1 or 2)
@@ -300,16 +414,23 @@ local function consume(line)
     remainderX = remainderX - px * unitsPerPixel
     remainderY = remainderY - py * unitsPerPixel
     local now = hs.timer.absoluteTime() / 1e9
-    local mx, my, replacesDirect = momentum(now,
-                            -sign * x / unitsPerPixel, sign * y / unitsPerPixel)
+    local dx, dy = -sign * x / unitsPerPixel, sign * y / unitsPerPixel
+    local dt = previousFrame and now - previousFrame or 0
+    -- If polling was delayed, no idle report may have arrived to close the old phase.
+    local resumedDirect = gesture == "direct" and (dx ~= 0 or dy ~= 0) and
+                          now - (lastMotion or previousFrame or now) >= strokeGap
+    if dt > frameTimeout or resumedDirect then finishGesture() end
+    local mx, my, replacesDirect = momentum(now, dx, dy, dt)
+    local extraX, extraY, verticalOpening = retouchDelta(now, dt, dx, dy)
+    if verticalOpening then px = 0 end
     if replacesDirect then
         px, py = mx, my
     else
-        px, py = px + mx, py + my
+        px, py = px + mx + extraX, py + my + extraY
     end
     if px ~= 0 or py ~= 0 then
         sendScroll(px, py, replacesDirect or coasting or mx ~= 0 or my ~= 0)
-    elseif gesture and not coasting and (not lastMotion or now - lastMotion >= 0.032) then
+    elseif gesture and not coasting and (not lastMotion or now - lastMotion >= strokeGap) then
         finishGesture()
     end
 end
