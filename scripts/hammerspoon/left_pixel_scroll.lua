@@ -14,7 +14,7 @@ local earlyDecay, lateDecay, transitionTime = 0.34, 0.20, 0.20
 local coastAge, maxCarrySpeed = 0, 5500
 local carryX, carryY, carryStart = 0, 0, nil
 local repeatDistance, bridgeSpeed, inheritedFraction = 0, 0, 1
-local reverseDistance = 0
+local reverseDistance, sidewaysDistance = 0, 0
 local carryProbe, retouchStart
 local handoff
 local quietFrames = 0
@@ -25,7 +25,7 @@ local coasting, coastX, coastY = false, 0, 0
 
 local function resetMotion()
     repeatDistance, bridgeSpeed, inheritedFraction = 0, 0, 1
-    reverseDistance = 0
+    reverseDistance, sidewaysDistance = 0, 0
     carryProbe, retouchStart, handoff = nil, nil, nil
     quietFrames = 0
     recent = {}
@@ -283,11 +283,16 @@ local function retouchDelta(now, dt, dx, dy)
         local forward = sign * dy
         repeatDistance = repeatDistance + forward
         local verticalOpening = elapsed <= 0.024 and math.abs(dx) <= 12 and forward >= -2
-        local sideways = math.abs(dx) > 12 and math.abs(dx) > 4 * math.abs(dy)
+        if math.abs(dx) > 4 * math.abs(dy) then
+            if dx * sidewaysDistance < 0 then sidewaysDistance = 0 end
+            sidewaysDistance = sidewaysDistance + dx
+        elseif dy ~= 0 then
+            sidewaysDistance = 0
+        end
         -- One small backstep is common when flicking. Several small opposite reports
         -- are a real reversal even when no individual report exceeds two pixels.
         reverseDistance = math.max(0, reverseDistance - forward)
-        if reverseDistance > 2 or sideways then
+        if reverseDistance > 2 or math.abs(sidewaysDistance) > 12 then
             retouchStart = nil
             return 0, 0
         end

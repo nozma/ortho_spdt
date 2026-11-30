@@ -67,7 +67,7 @@ typedef struct {
 } DragSample;
 static DragSample samples[128];
 static unsigned sampleHead, sampleCount;
-static double dragStart;
+static double dragStart, reverseDistance;
 static CFRunLoopTimerRef coastTimer, quietTimer;
 static double lastMotionTime;
 static double coastVX, coastVY, coastStart, coastLast, remainderX, remainderY;
@@ -124,6 +124,7 @@ static void coastTick(CFRunLoopTimerRef timer, void *context) {
 }
 
 static bool followingRoll;
+static CGPoint tailDeviation;
 
 static CGPoint averageVelocity(double end, double window) {
     CGPoint sum = CGPointZero;
@@ -140,6 +141,7 @@ static CGPoint averageVelocity(double end, double window) {
 }
 
 static void startMomentum(CGPoint velocity) {
+    tailDeviation = CGPointZero;
     coastVX = velocity.x;
     coastVY = velocity.y;
     coastStart = coastLast = nowSeconds();
@@ -176,7 +178,23 @@ static bool followPhysicalRoll(int32_t dx, int32_t dy) {
     double gap = now - lastMotionTime;
     if (!sampleCount || gap > 0.048) {
         sampleCount = 0;
+        reverseDistance = 0;
         dragStart = now;
+    }
+    if (!coastTimer && sampleCount) {
+        CGPoint direction = averageVelocity(now, 0.048);
+        double speed = hypot(direction.x, direction.y);
+        if (speed > 0) {
+            double along = (dx * direction.x + dy * direction.y) / speed;
+            reverseDistance = fmax(0, reverseDistance - along);
+        }
+        // A tiny backstep can be noise. A sustained reversal starts a fresh stroke
+        // so the previous direction cannot be launched by the quiet timer.
+        if (reverseDistance > 2) {
+            sampleCount = 0;
+            reverseDistance = 0;
+            dragStart = now;
+        }
     }
     lastMotionTime = now;
     const unsigned capacity = sizeof(samples) / sizeof(samples[0]);
@@ -190,12 +208,20 @@ static bool followPhysicalRoll(int32_t dx, int32_t dy) {
     if (coastTimer) {
         double coastSpeed = hypot(coastVX, coastVY);
         double along = (dx * coastVX + dy * coastVY) / fmax(coastSpeed, 1);
+        if (along >= 0.4 * hypot(dx, dy)) {
+            tailDeviation = CGPointZero;
+        } else {
+            if (tailDeviation.x * dx + tailDeviation.y * dy < 0) tailDeviation = CGPointZero;
+            tailDeviation.x += dx;
+            tailDeviation.y += dy;
+        }
         if (followingRoll && gap < 0.040 && along >= -2 &&
-            (hypot(dx, dy) <= 2 || along >= 0.4 * hypot(dx, dy)) &&
+            hypot(tailDeviation.x, tailDeviation.y) <= 2 &&
             speed <= 1.6 * coastSpeed + 500) return true;
         stopMomentum();
         followingRoll = false;
         sampleCount = 1;
+        reverseDistance = 0;
         dragStart = now;
     } else if (now - dragStart >= 0.064) {
         CGPoint prior = averageVelocity(now - 0.032, 0.032);

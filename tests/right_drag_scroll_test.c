@@ -115,6 +115,63 @@ int main(void) {
     assert(scrollY == directY);
     assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == NULL);
     assert(!coastTimer && !quietTimer && momentumPhases[3] == 1);
+    // A deliberate reversal just before stopping must not launch the original direction.
+    assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == NULL);
+    for (int i = 0; i < 7; i++) {
+        nowNs += 8000000;
+        CGEventSetIntegerValueField(drag, kCGMouseEventDeltaY, i < 6 ? 28 : -12);
+        eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL);
+    }
+    nowNs += 16000000;
+    assert(quietTimer);
+    quietTick(quietTimer, NULL);
+    assert(!coastTimer);
+    eventCallback(NULL, kCGEventRightMouseUp, up, NULL);
+    // A single two-pixel backstep is tolerated during a physical roll. A second
+    // one is intentional, and a sustained reverse stroke may start its own coast.
+    assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == NULL);
+    for (int i = 0; i < 13; i++) {
+        nowNs += 8000000;
+        CGEventSetIntegerValueField(drag, kCGMouseEventDeltaY, i < 8 ? 24 : 6);
+        eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL);
+    }
+    assert(coastTimer);
+    directY = scrollY;
+    CGEventSetIntegerValueField(drag, kCGMouseEventDeltaY, -1);
+    nowNs += 8000000;
+    eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL);
+    assert(coastTimer && scrollY == directY);
+    nowNs += 8000000;
+    eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL);
+    assert(!coastTimer && scrollY == directY - 2);
+    CGEventSetIntegerValueField(drag, kCGMouseEventDeltaY, -16);
+    for (int i = 0; i < 8; i++) {
+        nowNs += 8000000;
+        eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL);
+    }
+    nowNs += 16000000;
+    quietTick(quietTimer, NULL);
+    assert(coastTimer && coastVY < 0);
+    eventCallback(NULL, kCGEventRightMouseUp, up, NULL);
+    assert(!quietTimer && !coastTimer);
+    // During a reverse coast, two small sideways reports are a new horizontal drag.
+    // Replay the same transition directly to also exercise the horizontal axis.
+    eventCallback(NULL, kCGEventRightMouseDown, down, NULL);
+    for (int i = 0; i < 13; i++) {
+        nowNs += 8000000;
+        CGEventSetIntegerValueField(drag, kCGMouseEventDeltaY, i < 8 ? -24 : -6);
+        eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL);
+    }
+    assert(coastTimer);
+    CGEventSetIntegerValueField(drag, kCGMouseEventDeltaY, 0);
+    CGEventSetIntegerValueField(drag, kCGMouseEventDeltaX, 1);
+    nowNs += 8000000;
+    eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL);
+    assert(coastTimer);
+    nowNs += 8000000;
+    eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL);
+    assert(!coastTimer && quietTimer);
+    eventCallback(NULL, kCGEventRightMouseUp, up, NULL);
     CFRelease(up);
     CFRelease(wheel);
     CFRelease(move);

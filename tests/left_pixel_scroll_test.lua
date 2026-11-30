@@ -36,11 +36,11 @@ hs = {
 }
 
 local scroll = dofile("scripts/hammerspoon/left_pixel_scroll.lua")
-local function frame(pixels)
+local function frame(pixels, horizontal)
     clock = clock + 8000000
     outputY = 0
     poll()
-    receive(port, "received", ("LSP1 0 %d\n"):format(pixels * 64))
+    receive(port, "received", ("LSP1 %d %d\n"):format((horizontal or 0) * 64, pixels * 64))
     return outputY
 end
 
@@ -69,5 +69,16 @@ for _, setting in ipairs({"0", "1"}) do
     for _ = 1, 10 do frame(-16) end
     for _ = 1, 3 do frame(0) end
     assert(outputY * down < 0, "a sustained reverse stroke can launch its own momentum")
+    scroll.stop()
+
+    scroll.start()
+    frame(0)
+    for _ = 1, 12 do frame(20) end
+    for _ = 1, 7 do frame(0) end
+    assert(frame(0, 5) * down > 0, "tolerate a sideways opening")
+    frame(0, 5)
+    for _ = 1, 4 do
+        assert(frame(0, 5) == 0, "a sustained horizontal turn must cancel the vertical bridge")
+    end
     scroll.stop()
 end
