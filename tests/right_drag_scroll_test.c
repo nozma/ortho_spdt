@@ -2,10 +2,22 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <assert.h>
 #include <stdlib.h>
+#include <time.h>
 
 static int warps;
-static int scrollY;
+static int scrollY, clickDown, clickUp;
 static bool pressed;
+static uint64_t nowNs;
+static int momentumPhases[4];
+static int momentumY;
+
+static void captureMomentum(CGEventTapLocation tap, CGEventRef event) {
+    (void)tap;
+    int phase = (int)CGEventGetIntegerValueField(event, kCGScrollWheelEventMomentumPhase);
+    assert(phase >= 1 && phase <= 3);
+    momentumPhases[phase]++;
+    momentumY += CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1);
+}
 
 static CGError countWarp(CGPoint point) {
     (void)point;
@@ -15,12 +27,16 @@ static CGError countWarp(CGPoint point) {
 
 static void capture(CGEventTapProxy proxy, CGEventRef event) {
     (void)proxy;
+    if (CGEventGetType(event) == kCGEventRightMouseDown) clickDown++;
+    if (CGEventGetType(event) == kCGEventRightMouseUp) clickUp++;
     scrollY += CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1);
 }
 
 #define CGWarpMouseCursorPosition countWarp
 #define CGEventSourceButtonState(source, button) pressed
 #define CGEventTapPostEvent capture
+#define CGEventPost captureMomentum
+#define clock_gettime_nsec_np(clock) nowNs
 #include "../scripts/hammerspoon/right_drag_scroll.c"
 
 int main(void) {
@@ -46,6 +62,51 @@ int main(void) {
         assert(eventCallback(NULL, kCGEventMouseMoved, move, NULL) == move);
     }
     assert(!gestureActive && !quietTimer && !coastTimer && warps == 2);
+    // Other devices own their continuous deltas, modifier flags and phases.
+    CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, 9);
+    assert(wheel);
+    CGEventSetIntegerValueField(wheel, kCGScrollWheelEventScrollPhase, 2);
+    assert(eventCallback(NULL, kCGEventScrollWheel, wheel, NULL) == wheel);
+
+    // A click with no movement must still deliver one down/up pair.
+    assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == NULL);
+    CGEventRef up = CGEventCreateMouseEvent(NULL, kCGEventRightMouseUp, anchor, kCGMouseButtonRight);
+    assert(up && eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == NULL);
+    assert(clickDown == 1 && clickUp == 1);
+    // Switching into an excluded app cancels both drag capture and its timer.
+    assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == NULL);
+    assert(eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL) == NULL);
+    assert(quietTimer);
+    setEnabled(false);
+    assert(!gestureActive && !quietTimer && !coastTimer);
+    pressed = true;
+    assert(eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL) == drag);
+    assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == NULL);
+    assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == down);
+    assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == up);
+    assert(clickDown == 1 && clickUp == 1);
+    // Replay a brisk then slowing roll with the button held. Once coasting,
+    // the physical tail must not be posted again as direct movement.
+    setEnabled(true);
+    assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == NULL);
+    for (int i = 0; i < 13; i++) {
+        nowNs += 8000000;
+        CGEventSetIntegerValueField(drag, kCGMouseEventDeltaY, i < 8 ? 24 : 6);
+        eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL);
+    }
+    assert(coastTimer && !quietTimer);
+    int directY = scrollY;
+    nowNs += 8000000;
+    coastTick(coastTimer, NULL);
+    eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL);
+    nowNs += 8000000;
+    coastTick(coastTimer, NULL);
+    assert(momentumPhases[1] == 1 && momentumPhases[2] == 1 && momentumY > 0);
+    assert(scrollY == directY);
+    assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == NULL);
+    assert(!coastTimer && !quietTimer && momentumPhases[3] == 1);
+    CFRelease(up);
+    CFRelease(wheel);
     CFRelease(move);
     CFRelease(drag);
     CFRelease(down);

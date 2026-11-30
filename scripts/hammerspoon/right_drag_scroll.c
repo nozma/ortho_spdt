@@ -28,6 +28,7 @@ static bool enabled = true;
 static bool gestureActive = false;
 static bool gestureDragged = false;
 static bool gestureOwnsButtonDown = false;
+static bool discardRightUp = false;
 static CGPoint gestureAnchor;
 static CGEventFlags gestureFlags;
 static int64_t gestureClickState = 1;
@@ -355,7 +356,7 @@ static bool postDragScroll(
     bool posted = false;
     if (dx || dy) {
         gestureFlags = CGEventGetFlags(sourceEvent);
-        if (!enabled || !followPhysicalRoll(scrollX, scrollY))
+        if (!followPhysicalRoll(scrollX, scrollY))
             posted = postScrollEvent(proxy, gestureFlags, gestureAnchor, scrollX, scrollY);
     }
     if (dragTrace) {
@@ -386,12 +387,11 @@ static CGEventRef eventCallback(
     }
 
     if (type == kCGEventScrollWheel) {
-        // 慣性はそのまま通す。ポイント差分があればその値を優先し、
-        // 行差分だけなら従来どおり2px/lineで変換する。
-        int64_t momentum = CGEventGetIntegerValueField(
-            event, kCGScrollWheelEventMomentumPhase
-        );
-        if (momentum != 0) return event;
+        // Only normalize discrete wheel input. Trackpad and left-ball events
+        // already carry pixel deltas and the phases used to route momentum.
+        if (!enabled || CGEventGetIntegerValueField(event, kCGScrollWheelEventIsContinuous) ||
+            CGEventGetIntegerValueField(event, kCGScrollWheelEventScrollPhase) ||
+            CGEventGetIntegerValueField(event, kCGScrollWheelEventMomentumPhase)) return event;
 
         int64_t pointX = CGEventGetIntegerValueField(
             event, kCGScrollWheelEventPointDeltaAxis2
@@ -400,14 +400,13 @@ static CGEventRef eventCallback(
             event, kCGScrollWheelEventPointDeltaAxis1
         );
         if (pointX != 0 || pointY != 0) {
-            postScrollEvent(
+            return postScrollEvent(
                 proxy,
                 CGEventGetFlags(event),
                 CGEventGetLocation(event),
                 pointX,
                 pointY
-            );
-            return NULL;
+            ) ? NULL : event;
         }
 
         int64_t lineX = CGEventGetIntegerValueField(
@@ -418,17 +417,17 @@ static CGEventRef eventCallback(
         );
         if (lineX == 0 && lineY == 0) return event;
 
-        postScrollEvent(
+        return postScrollEvent(
             proxy,
             CGEventGetFlags(event),
             CGEventGetLocation(event),
             lineX * 2,
             lineY * 2
-        );
-        return NULL;
+        ) ? NULL : event;
     }
 
     if (type == kCGEventRightMouseDown) {
+        discardRightUp = false;
         if (!enabled) return event;
         beginGesture(event, true);
         return NULL;
@@ -448,7 +447,7 @@ static CGEventRef eventCallback(
             return event;
         }
         if (!gestureActive) {
-            if (!enabled) return event;
+            if (!enabled || discardRightUp) return event;
             beginGesture(event, false);
         }
         if (postDragScroll(proxy, event)) gestureDragged = true;
@@ -457,6 +456,10 @@ static CGEventRef eventCallback(
         return NULL;
     }
 
+    if (type == kCGEventRightMouseUp && discardRightUp) {
+        discardRightUp = false;
+        return NULL;
+    }
     if (type == kCGEventRightMouseUp && gestureActive) {
         bool swallowMouseUp = gestureOwnsButtonDown;
         if (!gestureDragged) {
@@ -471,6 +474,7 @@ static CGEventRef eventCallback(
 }
 
 static void stopTap(void) {
+    discardRightUp = false;
     restoreCursor();
     endGesture();
 
@@ -574,13 +578,17 @@ static int stopTapLua(lua_State *L) {
     return 1;
 }
 
-static int setEnabledLua(lua_State *L) {
-    enabled = lua_toboolean(L, 1) != 0;
-    if (!enabled) {
-        cancelQuietTimer();
-        stopMomentum();
-        sampleCount = 0;
+static void setEnabled(bool value) {
+    enabled = value;
+    if (!enabled && gestureActive) {
+        // The corresponding down was consumed in the previous app.
+        discardRightUp = gestureOwnsButtonDown;
+        endGesture();
     }
+}
+
+static int setEnabledLua(lua_State *L) {
+    setEnabled(lua_toboolean(L, 1) != 0);
     lua_pushboolean(L, enabled);
     return 1;
 }
