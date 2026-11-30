@@ -1,41 +1,71 @@
-# 左ボールの直接ピクセルスクロール（通常HIDとHammerspoon）
+# 別のMacで左右のトラックボールのスクロールを設定する
 
-## 別のMacで使い始める
+左ボールは回すだけでピクセル単位のスクロール、右ボールは右ボタンを押しながら回すとドラッグスクロールになります。現行のシリアル対応ファームウェアを書き込み済みなら、キーボードの右側をUSBで新しいMacに接続して使えます。
 
-現行ファームウェアを書き込み済みのキーボードを使う場合は、そのまま右側のUSBを新しいMacに接続します。Macを替えるたびにファームウェアを書き直す必要はありません。
+## 1. Hammerspoonと設定ファイルを用意する
 
-1. Hammerspoonをダウンロードして「アプリケーション」に移し、起動します。「システム設定」→「プライバシーとセキュリティ」→「アクセシビリティ」でHammerspoonを許可します。[Hammerspoon公式の導入手順](https://www.hammerspoon.org/go/)
-2. 新しいMacのターミナルでリポジトリを取得し、左スクロールの設定ファイルをコピーします。すでにこの設定ファイルを含むリポジトリを取得済みなら、リポジトリのルートで最後の2行を実行します。
+Hammerspoonを「アプリケーション」に移して起動し、「システム設定」→「プライバシーとセキュリティ」→「アクセシビリティ」でHammerspoonを許可します。[Hammerspoon公式の導入手順](https://www.hammerspoon.org/go/)
 
-   ```sh
-   git clone https://github.com/nozma/ortho_spdt.git
-   cd ortho_spdt
-   mkdir -p ~/.hammerspoon
-   cp scripts/hammerspoon/left_pixel_scroll.lua ~/.hammerspoon/
-   ```
-
-3. Hammerspoonのメニューから **Open Config** を選び、`~/.hammerspoon/init.lua` に次の1行を追記して保存します。初めて設定する場合は、この1行だけで使えます。
-
-   ```lua
-   require("left_pixel_scroll").start()
-   ```
-
-4. 同じメニューの **Reload Config** を選びます。Safariなどで長いページを開き、左ボールをゆっくり回すと細かくスクロールし、速く弾くと慣性で流れることを確認します。USBポートは自動検出され、スクロール方向はMacの「ナチュラルなスクロール」設定に従います。
-
-## 右ボールの右ドラッグにも慣性を付ける
-
-右ボタンを押したままボールを動かすとスクロールします。右ボタンを押したまま速く弾くと、連続する32 msずつの移動量から同方向の減速を検出し、ボールがまだ回っている間に元の位置で慣性に移ります。減速を検出できずに入力が途切れた場合は、約16 ms待ち、直前48 msの速度が1,600 px/s以上なら慣性を開始します。ゆっくり回すと回した分だけ動きます。押したまま再びボールを動かすと直接操作に戻ります。右ボタンを離すと慣性もすぐに止まります。対象外のアプリは `~/.hammerspoon/init.lua` の `excludedApps` にアプリ名を列挙し、`right.start(excludedApps)` に渡します。一覧を編集したら **Reload Config** で反映します。`right.start()` のように一覧を省略すると全アプリで有効になります。
-
-macOSのコマンドライン開発ツールを導入したMacで、リポジトリのルートから次を実行します。旧版の右ドラッグ機能が起動中の場合は、先にHammerspoonを終了します。
+初めてリポジトリを取得する場合は、ターミナルで次を実行します。取得済みの場合は、最新版のリポジトリのルートに移動します。
 
 ```sh
-make -C scripts/hammerspoon
-cp scripts/hammerspoon/right_drag_scroll.so scripts/hammerspoon/right_drag_scrolling.lua ~/.hammerspoon/
+git clone https://github.com/nozma/ortho_spdt.git
+cd ortho_spdt
 ```
 
-左右だけを設定する場合は、同梱の `scripts/hammerspoon/init.lua` が起動・終了処理の設定例です。既存の設定がある場合は、例の右側の起動・終了処理を取り込み、以前の右ドラッグ処理を置き換えてから **Reload Config** します。更新前にHammerspoonを終了した場合は、設定を保存してから起動します。
+右ドラッグにはLuaスクリプトと、それが読み込むネイティブモジュールの両方が必要です。コマンドライン開発ツールが未導入の場合は `xcode-select --install` でインストールを完了してください。旧版の右ドラッグを使っている場合は、モジュールの入れ替え前にHammerspoonのメニューから **Quit Hammerspoon** を選びます。次のコマンドは左右のモジュールを配置し、既存の `init.lua` は保持します。
+
+```sh
+mkdir -p ~/.hammerspoon
+make -C scripts/hammerspoon && cp scripts/hammerspoon/left_pixel_scroll.lua scripts/hammerspoon/right_drag_scrolling.lua scripts/hammerspoon/right_drag_scroll.so ~/.hammerspoon/
+```
+
+左ボールだけ使いたい場合は、ビルドを省略できます。`~/.hammerspoon/` に `left_pixel_scroll.lua` をコピーし、`init.lua` に `require("left_pixel_scroll").start()` を1回記述して、手順3に進みます。
+
+## 2. init.lua で左右の機能を起動する
+
+**新規設定の場合**は、リポジトリのルートで次を実行します。同梱の設定には、左右の起動、終了時の後片付け、右ドラッグの除外アプリ一覧が含まれます。`-n` は既存ファイルの上書きを防ぎます。すでに `init.lua` がある場合は次の手順を使ってください。
+
+```sh
+cp -n scripts/hammerspoon/init.lua ~/.hammerspoon/init.lua
+```
+
+**既存設定に追加する場合**は、`~/.hammerspoon/init.lua` を開きます。以前の右ドラッグ用のイベント処理や起動・停止の記述と、左側を単独で起動する `require("left_pixel_scroll").start()` があれば、それらを次のコードに置き換えます。ほかの用途の設定は残し、このコードをファイルの末尾に1回だけ置いてください。すでにある終了処理は `previousShutdown` 経由で呼び出されます。
+
+```lua
+local right = require("right_drag_scrolling")
+local left = require("left_pixel_scroll")
+
+local previousShutdown = hs.shutdownCallback
+hs.shutdownCallback = function()
+    right.stop()
+    left.stop()
+    if previousShutdown then previousShutdown() end
+end
+
+local excludedApps = {
+    "Plasticity",
+    "Bambu Studio",
+    "Fusion",
+}
+right.start(excludedApps)
+left.start()
+```
+
+`excludedApps` には、通常の右ドラッグを使いたいアプリの名前を書きます。全アプリでスクロールを有効にするには、この一覧を `local excludedApps = {}` にします。[リポジトリの init.lua](../scripts/hammerspoon/init.lua)
+
+## 3. 読み込んで動作を確認する
+
+Hammerspoonを終了していた場合は起動します。起動中ならメニューから **Reload Config** を選びます。Safariで縦に長いページを開き、次の操作を試します。
+
+- 左ボールをゆっくり回すと細かくスクロールし、速く弾くと慣性で流れます。USBポートは自動検出され、方向はMacの「ナチュラルなスクロール」設定に従います。
+- 右ボタンを押したまま右ボールを回すとスクロールします。速く弾いてボタンを押し続けると慣性が働き、ボタンを離すと止まります。動かさずに右クリックすると通常のメニューが開きます。
+- 「右ドラッグ用モジュールを読み込めません」と表示されたら、**Console** でエラーを確認し、手順1のビルドと `right_drag_scroll.so` のコピーが成功したか確認します。「HIDイベントタップを開始できません」と表示されたら、Hammerspoonのアクセシビリティ許可を確認し、再起動してください。
 
 ## ファームウェアとスクロールの仕組み
+
+右ドラッグでは連続する32 msずつの移動量から同方向の減速を検出し、ボールがまだ回っている間に元の位置で慣性に移ります。減速を検出できずに入力が途切れた場合は、約16 ms待ち、直前48 msの速度が1,600 px/s以上なら慣性を開始します。押したまま再びボールを操作すると直接操作に戻ります。
+
 
 `WHEEL_PROBE=serial bash scripts/local_build_vial.sh` で左右の
 `*_wheel_serial.uf2` を生成する。右ボール・キーボードとVialは通常HIDのまま。
