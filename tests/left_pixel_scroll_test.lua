@@ -1,5 +1,6 @@
 -- Run from the repository root with lua or texlua.
 local clock, poll, receive, outputY = 0, nil, nil, 0
+local phases = {}
 local natural = "1"
 local function noop() end
 local function chain(self) return self end
@@ -29,7 +30,16 @@ hs = {
         event = {
             properties = {scrollWheelEventScrollPhase = 1, scrollWheelEventMomentumPhase = 2},
             newScrollEvent = function(delta)
-                return {setProperty = noop, post = function() outputY = outputY + delta[2] end}
+                local phase
+                return {
+                    setProperty = function(_, key, value)
+                        if key == 1 then phase = value end
+                    end,
+                    post = function()
+                        outputY = outputY + delta[2]
+                        phases[#phases + 1] = phase
+                    end,
+                }
             end,
         },
     },
@@ -82,3 +92,17 @@ for _, setting in ipairs({"0", "1"}) do
     end
     scroll.stop()
 end
+
+-- The poller can be delayed even when the serial response itself is prompt.
+scroll.start()
+frame(0)
+frame(1)
+for _, delay in ipairs({32000000, 60000000}) do
+    phases = {}
+    clock = clock + delay
+    assert(frame(1) == -1)
+    assert(#phases == 2 and phases[1] == 4 and phases[2] == 1,
+           "a gap that resets velocity must end the old gesture and begin a new one")
+    frame(1)
+end
+scroll.stop()

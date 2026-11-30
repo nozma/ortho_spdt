@@ -19,6 +19,7 @@ local carryProbe, retouchStart
 local handoff
 local quietFrames = 0
 local recent = {}
+local strokeGap, frameTimeout = 0.032, 0.050
 local previousFrame, lastMotion, fastSince
 local velocityX, velocityY, launchX, launchY = 0, 0, 0, 0
 local coasting, coastX, coastY = false, 0, 0
@@ -110,9 +111,8 @@ local function beginHandoff(now, dx, dy, dt)
             start = now, lastInput = now}
 end
 
-local function momentum(now, dx, dy)
-    local dt = previousFrame and now - previousFrame or 0
-    if dt <= 0 or dt > 0.05 then
+local function momentum(now, dx, dy, dt)
+    if dt <= 0 or dt > frameTimeout then
         resetMotion()
         previousFrame = now
         return 0, 0
@@ -141,7 +141,7 @@ local function momentum(now, dx, dy)
             end
         end
     end
-    if moving and not handoff and (coasting or (lastMotion and now - lastMotion >= 0.032)) then
+    if moving and not handoff and (coasting or (lastMotion and now - lastMotion >= strokeGap)) then
         local oldX, oldY = launchX, launchY * inheritedFraction
         local carryDecay = coastAge < transitionTime and earlyDecay or lateDecay
         local inherit = coasting
@@ -416,7 +416,11 @@ local function consume(line)
     local now = hs.timer.absoluteTime() / 1e9
     local dx, dy = -sign * x / unitsPerPixel, sign * y / unitsPerPixel
     local dt = previousFrame and now - previousFrame or 0
-    local mx, my, replacesDirect = momentum(now, dx, dy)
+    -- If polling was delayed, no idle report may have arrived to close the old phase.
+    local resumedDirect = gesture == "direct" and (dx ~= 0 or dy ~= 0) and
+                          now - (lastMotion or previousFrame or now) >= strokeGap
+    if dt > frameTimeout or resumedDirect then finishGesture() end
+    local mx, my, replacesDirect = momentum(now, dx, dy, dt)
     local extraX, extraY, verticalOpening = retouchDelta(now, dt, dx, dy)
     if verticalOpening then px = 0 end
     if replacesDirect then
@@ -426,7 +430,7 @@ local function consume(line)
     end
     if px ~= 0 or py ~= 0 then
         sendScroll(px, py, replacesDirect or coasting or mx ~= 0 or my ~= 0)
-    elseif gesture and not coasting and (not lastMotion or now - lastMotion >= 0.032) then
+    elseif gesture and not coasting and (not lastMotion or now - lastMotion >= strokeGap) then
         finishGesture()
     end
 end
