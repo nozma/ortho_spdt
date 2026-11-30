@@ -228,7 +228,36 @@ local function momentum(now, dx, dy)
     return px, py, replacesDirect
 end
 
+-- Quartz uses 1/2/4 for direct begin/change/end and 1/2/3 for momentum.
+local gesture
+local function postScroll(dx, dy, phase, momentumPhase)
+    local event = hs.eventtap.event.newScrollEvent({dx, dy}, hs.eventtap.checkKeyboardModifiers(), "pixel")
+    local fields = hs.eventtap.event.properties
+    event:setProperty(fields.scrollWheelEventScrollPhase, phase)
+    event:setProperty(fields.scrollWheelEventMomentumPhase, momentumPhase)
+    event:post()
+end
+
+local function finishGesture()
+    if gesture == "direct" then postScroll(0, 0, 4, 0) end
+    if gesture == "momentum" then postScroll(0, 0, 0, 3) end
+    gesture = nil
+end
+
+local function sendScroll(dx, dy, inertial)
+    local mode = inertial and "momentum" or "direct"
+    local starting = mode ~= gesture
+    if starting then finishGesture() end
+    gesture = mode
+    if inertial then
+        postScroll(dx, dy, 0, starting and 1 or 2)
+    else
+        postScroll(dx, dy, starting and 1 or 2, 0)
+    end
+end
+
 local function close()
+    finishGesture()
     resetMotion()
     if pollTimer then pollTimer:stop(); pollTimer = nil end
     if port then
@@ -262,7 +291,7 @@ local function consume(line)
     if not x or not sent then return end
     local age = (hs.timer.absoluteTime() - sent) / 1e6
     sent = nil
-    if age > 100 then remainderX, remainderY = 0, 0; resetMotion(); return end
+    if age > 100 then finishGesture(); remainderX, remainderY = 0, 0; resetMotion(); return end
     x, y = tonumber(x), tonumber(y)
     remainderX = remainderX - sign * x
     remainderY = remainderY + sign * y
@@ -270,7 +299,8 @@ local function consume(line)
     local py = math.modf(remainderY / unitsPerPixel)
     remainderX = remainderX - px * unitsPerPixel
     remainderY = remainderY - py * unitsPerPixel
-    local mx, my, replacesDirect = momentum(hs.timer.absoluteTime() / 1e9,
+    local now = hs.timer.absoluteTime() / 1e9
+    local mx, my, replacesDirect = momentum(now,
                             -sign * x / unitsPerPixel, sign * y / unitsPerPixel)
     if replacesDirect then
         px, py = mx, my
@@ -278,7 +308,9 @@ local function consume(line)
         px, py = px + mx, py + my
     end
     if px ~= 0 or py ~= 0 then
-        hs.eventtap.event.newScrollEvent({px, py}, hs.eventtap.checkKeyboardModifiers(), "pixel"):post()
+        sendScroll(px, py, replacesDirect or coasting or mx ~= 0 or my ~= 0)
+    elseif gesture and not coasting and (not lastMotion or now - lastMotion >= 0.032) then
+        finishGesture()
     end
 end
 
