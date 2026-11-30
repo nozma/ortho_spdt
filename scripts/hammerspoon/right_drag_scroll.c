@@ -28,7 +28,8 @@ static bool enabled = true;
 static bool gestureActive = false;
 static bool gestureDragged = false;
 static bool gestureOwnsButtonDown = false;
-static bool discardRightUp = false;
+// While capture is inactive, remember who received the down until its matching up.
+static enum { RIGHT_IDLE, RIGHT_PASSTHROUGH, RIGHT_DISCARD_UP } pendingRight = RIGHT_IDLE;
 static CGPoint gestureAnchor;
 static CGEventFlags gestureFlags;
 static int64_t gestureClickState = 1;
@@ -427,7 +428,7 @@ static CGEventRef eventCallback(
     }
 
     if (type == kCGEventRightMouseDown) {
-        discardRightUp = false;
+        pendingRight = enabled ? RIGHT_IDLE : RIGHT_PASSTHROUGH;
         if (!enabled) return event;
         beginGesture(event, true);
         return NULL;
@@ -443,11 +444,14 @@ static CGEventRef eventCallback(
         // lag or be clear when this tap has swallowed the original button-down.
         bool activeRightDrag = gestureActive && type == kCGEventRightMouseDragged;
         if (!activeRightDrag && !isRightButtonPressed()) {
-            if (gestureActive) endGesture();
+            if (gestureActive) {
+                pendingRight = gestureOwnsButtonDown ? RIGHT_DISCARD_UP : RIGHT_IDLE;
+                endGesture();
+            }
             return event;
         }
         if (!gestureActive) {
-            if (!enabled || discardRightUp) return event;
+            if (!enabled || pendingRight != RIGHT_IDLE) return event;
             beginGesture(event, false);
         }
         if (postDragScroll(proxy, event)) gestureDragged = true;
@@ -456,9 +460,10 @@ static CGEventRef eventCallback(
         return NULL;
     }
 
-    if (type == kCGEventRightMouseUp && discardRightUp) {
-        discardRightUp = false;
-        return NULL;
+    if (type == kCGEventRightMouseUp && pendingRight != RIGHT_IDLE) {
+        bool discard = pendingRight == RIGHT_DISCARD_UP;
+        pendingRight = RIGHT_IDLE;
+        return discard ? NULL : event;
     }
     if (type == kCGEventRightMouseUp && gestureActive) {
         bool swallowMouseUp = gestureOwnsButtonDown;
@@ -474,7 +479,7 @@ static CGEventRef eventCallback(
 }
 
 static void stopTap(void) {
-    discardRightUp = false;
+    pendingRight = RIGHT_IDLE;
     restoreCursor();
     endGesture();
 
@@ -581,8 +586,7 @@ static int stopTapLua(lua_State *L) {
 static void setEnabled(bool value) {
     enabled = value;
     if (!enabled && gestureActive) {
-        // The corresponding down was consumed in the previous app.
-        discardRightUp = gestureOwnsButtonDown;
+        pendingRight = gestureOwnsButtonDown ? RIGHT_DISCARD_UP : RIGHT_PASSTHROUGH;
         endGesture();
     }
 }

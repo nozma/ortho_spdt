@@ -45,7 +45,8 @@ int main(void) {
     CGEventRef down = CGEventCreateMouseEvent(NULL, kCGEventRightMouseDown, anchor, kCGMouseButtonRight);
     CGEventRef drag = CGEventCreateMouseEvent(NULL, kCGEventRightMouseDragged, anchor, kCGMouseButtonRight);
     CGEventRef move = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, anchor, kCGMouseButtonLeft);
-    assert(down && drag && move);
+    CGEventRef up = CGEventCreateMouseEvent(NULL, kCGEventRightMouseUp, anchor, kCGMouseButtonRight);
+    assert(down && drag && move && up);
     CGEventSetIntegerValueField(drag, kCGMouseEventDeltaY, 7);
     assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == NULL);
     pressed = true;
@@ -62,6 +63,8 @@ int main(void) {
         assert(eventCallback(NULL, kCGEventMouseMoved, move, NULL) == move);
     }
     assert(!gestureActive && !quietTimer && !coastTimer && warps == 2);
+    // A late up from the previously swallowed down must not reach another app.
+    assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == NULL);
     // Other devices own their continuous deltas, modifier flags and phases.
     CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, 9);
     assert(wheel);
@@ -70,8 +73,7 @@ int main(void) {
 
     // A click with no movement must still deliver one down/up pair.
     assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == NULL);
-    CGEventRef up = CGEventCreateMouseEvent(NULL, kCGEventRightMouseUp, anchor, kCGMouseButtonRight);
-    assert(up && eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == NULL);
+    assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == NULL);
     assert(clickDown == 1 && clickUp == 1);
     // Switching into an excluded app cancels both drag capture and its timer.
     assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == NULL);
@@ -85,6 +87,14 @@ int main(void) {
     assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == down);
     assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == up);
     assert(clickDown == 1 && clickUp == 1);
+    // A gesture started in an excluded app belongs to the app through button-up.
+    assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == down);
+    setEnabled(true);
+    int priorWarps = warps;
+    assert(eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL) == drag);
+    assert(!gestureActive && warps == priorWarps);
+    assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == up);
+
     // Replay a brisk then slowing roll with the button held. Once coasting,
     // the physical tail must not be posted again as direct movement.
     setEnabled(true);
