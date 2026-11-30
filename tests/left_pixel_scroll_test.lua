@@ -58,4 +58,16 @@ for _, setting in ipairs({"0", "1"}) do
         assert(frame(-1) == -down, "sustained slow reversal should follow the ball")
     end
     scroll.stop()
+
+    scroll.start()
+    frame(0)
+    for _ = 1, 10 do frame(16) end
+    assert(frame(-40) == -40 * down)
+    for _ = 1, 7 do
+        assert(frame(0) == 0, "a brief reversal must cancel the previous launch direction")
+    end
+    for _ = 1, 10 do frame(-16) end
+    for _ = 1, 3 do frame(0) end
+    assert(outputY * down < 0, "a sustained reverse stroke can launch its own momentum")
+    scroll.stop()
 end

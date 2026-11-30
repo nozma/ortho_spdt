@@ -176,6 +176,7 @@ local function momentum(now, dx, dy)
     if moving and dx * velocityX + dy * velocityY < 0 then
         recent = {}
         velocityX, velocityY, fastSince = 0, 0, nil
+        launchX, launchY = 0, 0
     end
     local weight = 1 - math.exp(-dt / 0.026)
     velocityX = velocityX + weight * (dx / dt - velocityX)
