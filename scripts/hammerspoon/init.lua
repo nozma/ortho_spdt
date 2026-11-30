@@ -8,5 +8,10 @@ hs.shutdownCallback = function()
     if previousShutdown then previousShutdown() end
 end
 
-right.start()
+local excludedApps = {
+    "Plasticity",
+    "Bambu Studio",
+    "Fusion",
+}
+right.start(excludedApps)
 left.start()

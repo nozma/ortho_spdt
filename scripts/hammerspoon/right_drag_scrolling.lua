@@ -1,20 +1,22 @@
 local native = require("right_drag_scroll")
 local M = {}
 local watcher
-local excluded = {Plasticity = true, ["Bambu Studio"] = true, Fusion = true}
-
-local function update()
-    local app = hs.application.frontmostApplication()
-    native.setEnabled(not (app and excluded[app:name()]))
-end
 
 function M.stop()
     if watcher then watcher:stop(); watcher = nil end
     native.stop()
 end
 
-function M.start()
+function M.start(excludedApps)
     M.stop()
+    local excluded = {}
+    for _, name in ipairs(excludedApps or {}) do
+        excluded[name] = true
+    end
+    local function update()
+        local app = hs.application.frontmostApplication()
+        native.setEnabled(not (app and excluded[app:name()]))
+    end
     update()
     if not native.start() then
         hs.alert.show("右ドラッグスクロールのHIDイベントタップを開始できません")
