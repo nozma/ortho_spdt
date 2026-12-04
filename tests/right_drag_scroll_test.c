@@ -39,6 +39,12 @@ static void capture(CGEventTapProxy proxy, CGEventRef event) {
 #define clock_gettime_nsec_np(clock) nowNs
 #include "../scripts/hammerspoon/right_drag_scroll.c"
 
+static CFStringRef targetName;
+CFStringRef copyRightDragTargetName(CGEventRef event) {
+    (void)event;
+    return targetName ? CFRetain(targetName) : NULL;
+}
+
 int main(void) {
     unsetenv("HOME"); // Disable the optional per-user trace in this process.
     CGPoint anchor = CGPointMake(320, 240);
@@ -75,26 +81,33 @@ int main(void) {
     assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == NULL);
     assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == NULL);
     assert(clickDown == 1 && clickUp == 1);
-    // Switching into an excluded app cancels both drag capture and its timer.
-    assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == NULL);
-    assert(eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL) == NULL);
-    assert(quietTimer);
-    setEnabled(false);
-    assert(!gestureActive && !quietTimer && !coastTimer);
-    pressed = true;
-    assert(eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL) == drag);
-    assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == NULL);
-    assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == down);
-    assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == up);
-    assert(clickDown == 1 && clickUp == 1);
-    // A gesture started in an excluded app belongs to the app through button-up.
-    assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == down);
-    setEnabled(true);
-    int priorWarps = warps;
-    assert(eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL) == drag);
-    assert(!gestureActive && warps == priorWarps);
-    assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == up);
+    // The window under the press owns the drag, including after a focus change.
+    excludedApps = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
+    CFStringRef excludedNames[] = {CFSTR("SolidCraft"), CFSTR("Fusion")};
+    for (size_t i = 0; i < sizeof(excludedNames) / sizeof(excludedNames[0]); i++) {
+        CFSetAddValue(excludedApps, excludedNames[i]);
+        targetName = excludedNames[i];
+        setEnabled(true);
+        assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == down);
+        pressed = true;
+        targetName = CFSTR("Safari");
+        assert(eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL) == drag);
+        assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == up);
+    }
 
+    setEnabled(false);
+    assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == NULL);
+    targetName = CFSTR("SolidCraft");
+    setEnabled(true);
+    setEnabled(false);
+    assert(gestureActive);
+    assert(eventCallback(NULL, kCGEventRightMouseDragged, drag, NULL) == NULL);
+    assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == NULL);
+    targetName = NULL;
+    assert(eventCallback(NULL, kCGEventRightMouseDown, down, NULL) == down);
+    assert(eventCallback(NULL, kCGEventRightMouseUp, up, NULL) == up);
+    CFRelease(excludedApps);
+    excludedApps = NULL;
     // Replay a brisk then slowing roll with the button held. Once coasting,
     // the physical tail must not be posted again as direct movement.
     setEnabled(true);

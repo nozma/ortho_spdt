@@ -2,8 +2,9 @@
 package.path = "scripts/hammerspoon/?.lua;" .. package.path
 local front, active, enabled, alerts, leftStarts = "Fusion", nil, nil, 0, 0
 local activated = 1
+local names
 local native = {
-    start = function() return true end,
+    start = function(...) names = {...}; return true end,
     stop = function() end,
     setEnabled = function(value) enabled = value end,
 }
@@ -38,6 +39,7 @@ active("Safari", activated)
 assert(enabled)
 local right = require("right_drag_scrolling")
 right.start({"Safari"})
+assert(#names == 1 and names[1] == "Safari")
 assert(enabled and active)
 active("Safari", activated)
 assert(not enabled)

@@ -47,12 +47,13 @@ local excludedApps = {
     "Plasticity",
     "Bambu Studio",
     "Fusion",
+    "SolidCraft",
 }
 right.start(excludedApps)
 left.start()
 ```
 
-`excludedApps` には、通常の右ドラッグを使いたいアプリの名前を書きます。全アプリでスクロールを有効にするには、この一覧を `local excludedApps = {}` にします。[リポジトリの init.lua](../scripts/hammerspoon/init.lua)
+`excludedApps` には、通常の右ドラッグを使いたいアプリの名前を書きます。右ボタンを押した位置のウィンドウで判定し、ボタンを離すまでその扱いを維持します。背後に見えているSolidCraftのウィンドウでも通常の右ドラッグが使えます。ウィンドウの所有アプリを取得できない場合は最前面のアプリで判定します。全アプリでスクロールを有効にするには、この一覧を `local excludedApps = {}` にします。[リポジトリの init.lua](../scripts/hammerspoon/init.lua)
 
 ## 3. 読み込んで動作を確認する
 

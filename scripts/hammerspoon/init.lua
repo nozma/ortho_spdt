@@ -12,6 +12,7 @@ local excludedApps = {
     "Plasticity",
     "Bambu Studio",
     "Fusion",
+    "SolidCraft",
 }
 right.start(excludedApps)
 left.start()
