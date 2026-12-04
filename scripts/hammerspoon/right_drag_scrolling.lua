@@ -20,7 +20,7 @@ function M.start(excludedApps)
     for _, name in ipairs(excludedApps or {}) do
         excluded[name] = true
     end
-    if not native.start() then
+    if not native.start(table.unpack(excludedApps or {})) then
         hs.alert.show("右ドラッグスクロールのHIDイベントタップを開始できません")
         return false
     end

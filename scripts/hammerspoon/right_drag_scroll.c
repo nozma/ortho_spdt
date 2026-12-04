@@ -24,7 +24,21 @@ static CFMachPortRef eventTap = NULL;
 static CFRunLoopSourceRef runLoopSource = NULL;
 static CFMachPortRef motionEventTap = NULL;
 static CFRunLoopSourceRef motionRunLoopSource = NULL;
-static bool enabled = true;
+extern int lua_gettop(lua_State *L);
+extern const char *luaL_checklstring(lua_State *L, int index, size_t *length);
+extern CFStringRef copyRightDragTargetName(CGEventRef event);
+
+static CFMutableSetRef excludedApps;
+static bool enabled = true; // Frontmost policy for wheels and unidentified windows.
+
+static bool canStartDrag(CGEventRef event) {
+    if (!excludedApps || !CFSetGetCount(excludedApps)) return true;
+    CFStringRef name = copyRightDragTargetName(event);
+    if (!name) return enabled;
+    bool allowed = !CFSetContainsValue(excludedApps, name);
+    CFRelease(name);
+    return allowed;
+}
 static bool gestureActive = false;
 static bool gestureDragged = false;
 static bool gestureOwnsButtonDown = false;
@@ -164,7 +178,7 @@ static void quietTick(CFRunLoopTimerRef timer, void *context) {
     (void)timer;
     (void)context;
     cancelQuietTimer();
-    if (enabled && gestureActive && nowSeconds() - lastMotionTime < 0.060 &&
+    if (gestureActive && nowSeconds() - lastMotionTime < 0.060 &&
         lastMotionTime - dragStart >= 0.024) {
         CGPoint v = averageVelocity(lastMotionTime, 0.048);
         if (hypot(v.x, v.y) >= 1600) startMomentum(v);
@@ -454,8 +468,10 @@ static CGEventRef eventCallback(
     }
 
     if (type == kCGEventRightMouseDown) {
-        pendingRight = enabled ? RIGHT_IDLE : RIGHT_PASSTHROUGH;
-        if (!enabled) return event;
+        if (gestureActive) endGesture();
+        bool capture = canStartDrag(event);
+        pendingRight = capture ? RIGHT_IDLE : RIGHT_PASSTHROUGH;
+        if (!capture) return event;
         beginGesture(event, true);
         return NULL;
     }
@@ -477,7 +493,11 @@ static CGEventRef eventCallback(
             return event;
         }
         if (!gestureActive) {
-            if (!enabled || pendingRight != RIGHT_IDLE) return event;
+            if (pendingRight != RIGHT_IDLE) return event;
+            if (!canStartDrag(event)) {
+                pendingRight = RIGHT_PASSTHROUGH;
+                return event;
+            }
             beginGesture(event, false);
         }
         if (postDragScroll(proxy, event)) gestureDragged = true;
@@ -505,6 +525,8 @@ static CGEventRef eventCallback(
 }
 
 static void stopTap(void) {
+    if (excludedApps) CFRelease(excludedApps);
+    excludedApps = NULL;
     pendingRight = RIGHT_IDLE;
     restoreCursor();
     endGesture();
@@ -546,6 +568,17 @@ static int startTapLua(lua_State *L) {
     }
 
     stopTap();
+    excludedApps = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
+    for (int i = 1; i <= lua_gettop(L); i++) {
+        size_t length;
+        const char *bytes = luaL_checklstring(L, i, &length);
+        CFStringRef name = CFStringCreateWithBytes(NULL, (const UInt8 *)bytes, length,
+                                                   kCFStringEncodingUTF8, false);
+        if (name) {
+            CFSetAddValue(excludedApps, name);
+            CFRelease(name);
+        }
+    }
     // 前回の異常終了が右ドラッグ中でも、起動時に通常状態へ復旧する。
     CGAssociateMouseAndMouseCursorPosition(true);
     CGEventMask mask =
@@ -611,10 +644,6 @@ static int stopTapLua(lua_State *L) {
 
 static void setEnabled(bool value) {
     enabled = value;
-    if (!enabled && gestureActive) {
-        pendingRight = gestureOwnsButtonDown ? RIGHT_DISCARD_UP : RIGHT_PASSTHROUGH;
-        endGesture();
-    }
 }
 
 static int setEnabledLua(lua_State *L) {
